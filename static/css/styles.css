@@ -168,6 +168,7 @@ button:focus-visible {
   bottom: 14px;
   z-index: 1000;
   min-width: 76px;
+  max-width: min(290px, calc(100vw - 28px));
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius);

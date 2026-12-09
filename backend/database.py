@@ -3,6 +3,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from datetime import datetime, timezone
+from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 import aiosqlite
 
@@ -10,7 +11,17 @@ DB_PATH = Path(__file__).resolve().parents[1] / "data" / "rpg.db"
 
 
 def postgres_url() -> str | None:
-    return os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")
+    url = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")
+    if not url or not url.startswith(("postgres://", "postgresql://")):
+        return url
+
+    parts = urlsplit(url)
+    # Supabase adds a client-specific marker that libpq does not recognize.
+    query = "&".join(
+        option for option in parts.query.split("&")
+        if unquote_plus(option.partition("=")[0]) != "supa"
+    )
+    return urlunsplit(parts._replace(query=query))
 
 
 @asynccontextmanager
