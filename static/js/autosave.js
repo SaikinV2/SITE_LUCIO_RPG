@@ -1,30 +1,43 @@
-// Debounced auto-save with exponential-backoff retry.
-
-let _saveTimer = null;
+// Debounced autosave with one request at a time.
+let saveTimer = null;
+let saveInProgress = false;
+let editVersion = 0;
 const MAX_RETRIES = 3;
-const STATUS_EL = () => document.getElementById('save-status');
+
+const SAVE_MESSAGES = {
+  ok: ['save-ok', 'Salvo'],
+  pending: ['save-pending', 'Salvando… Aguarde antes de fechar.'],
+  retrying: ['save-pending', 'Tentando salvar novamente… Mantenha a página aberta.'],
+  error: ['save-error', 'Falha ao salvar. Mantenha a página aberta.'],
+};
 
 function showSaveStatus(state) {
-  const el = STATUS_EL();
+  const el = document.getElementById('save-status');
   if (!el) return;
-  el.className = 'save-status';
-  if (state === 'ok') {
-    el.textContent = 'Salvo';
-    el.classList.add('save-ok');
-  } else if (state === 'pending') {
-    el.textContent = 'Salvando…';
-    el.classList.add('save-pending');
-  } else if (state === 'retrying') {
-    el.textContent = '⚠ Retentar…';
-    el.classList.add('save-error');
-  } else {
-    el.textContent = '✕ Falha ao salvar';
-    el.classList.add('save-error');
-  }
+  const [className, message] = SAVE_MESSAGES[state];
+  if (el.textContent === message) return;
+  el.className = `save-status ${className}`;
+  el.textContent = message;
 }
 
-async function performSave(retry = 0) {
-  if (typeof char === 'undefined') return;
+function warnBeforeLeaving(event) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+function scheduleSave(delay, retry = 0) {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    performSave(retry);
+  }, delay);
+}
+
+async function performSave(retry) {
+  if (saveInProgress) return;
+  saveInProgress = true;
+  const savingVersion = editVersion;
+
   try {
     const res = await fetch(`/api/character/${char.id}`, {
       method: 'PUT',
@@ -34,20 +47,30 @@ async function performSave(retry = 0) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     if (data.updated_at) char.updated_at = data.updated_at;
-    showSaveStatus('ok');
+    if (savingVersion === editVersion) {
+      window.removeEventListener('beforeunload', warnBeforeLeaving);
+      showSaveStatus('ok');
+    }
   } catch (err) {
     console.error('Auto-save failed:', err);
-    if (retry < MAX_RETRIES) {
-      showSaveStatus('retrying');
-      setTimeout(() => performSave(retry + 1), 3000 * (retry + 1));
-    } else {
-      showSaveStatus('error');
+    if (savingVersion === editVersion) {
+      if (retry < MAX_RETRIES) {
+        showSaveStatus('retrying');
+        scheduleSave(3000 * (retry + 1), retry + 1);
+      } else {
+        showSaveStatus('error');
+      }
     }
+  } finally {
+    saveInProgress = false;
+    // The debounce may have expired while the previous request was in flight.
+    if (savingVersion !== editVersion && saveTimer === null) performSave(0);
   }
 }
 
 function triggerAutosave(delay = 1800) {
-  clearTimeout(_saveTimer);
+  editVersion += 1;
+  window.addEventListener('beforeunload', warnBeforeLeaving);
   showSaveStatus('pending');
-  _saveTimer = setTimeout(() => performSave(0), delay);
+  scheduleSave(delay);
 }
